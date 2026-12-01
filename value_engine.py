@@ -225,24 +225,16 @@ def _estimate(models, label, match, match_date, brief, extra, custom, usage, anc
             "missing": _clean_list(raw.get("missing"))}
 
 
-def _analyze(tip_text, extra_notes, default_match_date, usage):
-    tip = parse_tip(tip_text)
-    home, away, market = tip["home_team"], tip["away_team"], tip["market"]
-    key = market_key(market, home, away)
+def gather(tip, default_match_date, usage):
+    """The research for one tip: verified stats (API-Football if available, football-data.co.uk) plus a
+    sourced web brief from Sonar. Returns {"brief", "brief_model", "match_date", "date_source",
+    "date_warning", "meta"}. Raises OutOfCreditsError if OpenRouter is nearly empty."""
     started = datetime.now(timezone.utc)
     if isinstance(default_match_date, date):
         default_match_date = default_match_date.isoformat()
-    base = {**tip, "market_key": key, "analyzed_at": started.isoformat(timespec="seconds")}
-
-    if tip["odds"] is not None and tip["odds"] < MIN_ODDS:
-        return {**base, "decision": "SHORT PRICE", "skipped": True,
-                "note": f"Odds {tip['odds']:.2f} are below {MIN_ODDS:.2f} - recorded, not analysed."}
-
     balance = get_credit_balance()
     if balance is not None and balance < MIN_BALANCE_USD:
         raise OutOfCreditsError(f"OpenRouter balance is ${balance:.2f}. Top up at {CREDITS_URL}")
-
-    extra = f"Notes: {extra_notes.strip()}\n" if extra_notes and extra_notes.strip() else ""
     expected = default_match_date or f"{started.date().isoformat()} (today) or the next scheduled meeting"
     brief_msgs = [{"role": "system", "content": BRIEF_SYSTEM.format(today=started.date().isoformat())},
                   {"role": "user", "content": BRIEF_USER.format(match=tip["match_name"], expected_date=expected)}]
@@ -273,6 +265,27 @@ def _analyze(tip_text, extra_notes, default_match_date, usage):
         pass
     if data:
         brief = f"{data}\n=== WEB BRIEF ===\n{brief}"
+    return {"brief": brief, "brief_model": brief_model, "match_date": match_date, "date_source": date_source,
+            "date_warning": date_warning, "meta": meta}
+
+
+def _analyze(tip_text, extra_notes, default_match_date, usage):
+    tip = parse_tip(tip_text)
+    home, away, market = tip["home_team"], tip["away_team"], tip["market"]
+    key = market_key(market, home, away)
+    started = datetime.now(timezone.utc)
+    if isinstance(default_match_date, date):
+        default_match_date = default_match_date.isoformat()
+    base = {**tip, "market_key": key, "analyzed_at": started.isoformat(timespec="seconds")}
+
+    if tip["odds"] is not None and tip["odds"] < MIN_ODDS:
+        return {**base, "decision": "SHORT PRICE", "skipped": True,
+                "note": f"Odds {tip['odds']:.2f} are below {MIN_ODDS:.2f} - recorded, not analysed."}
+
+    extra = f"Notes: {extra_notes.strip()}\n" if extra_notes and extra_notes.strip() else ""
+    g = gather(tip, default_match_date, usage)
+    brief, brief_model, match_date = g["brief"], g["brief_model"], g["match_date"]
+    date_source, date_warning, meta = g["date_source"], g["date_warning"], g["meta"]
 
     custom = None if key else market
     anchor = market_anchor(MARKET_LABELS.get(key, market) if key else f"{market} (the 'custom' item)", tip["odds"])
