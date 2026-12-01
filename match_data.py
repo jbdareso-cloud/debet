@@ -89,7 +89,7 @@ def match_block(match_name, day, key=None):
     if not key or not match_name:
         return ""
     if not ra.af_available():
-        return "MATCH DATA: unavailable (API-Football is paused after refusing requests) - rely on the brief.\n"
+        return ""  # switched off or paused - the free football-data.co.uk stats are used instead
     try:
         day = date.fromisoformat(str(day)[:10])
         game = ra.find_game(match_name, _day_games(day, key))
