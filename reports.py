@@ -102,9 +102,12 @@ def weekly(monday):
             elif res == "LOST":
                 tiers[k]["lost"] += 1
                 tiers[k]["profit"] -= 1
+    checks = {}  # red-flag check: how did ✅ (OK) and ⚠️ (CAUTION) daily tips do?
+    for v in ("OK", "CAUTION"):
+        checks[v] = _summary([t for t in daily if t.get("decision") == v])
     singles = [tiers[k] for k in ("platinum", "gold", "silver")]
     ai_total = {"won": sum(t["won"] for t in singles), "lost": sum(t["lost"] for t in singles),
                 "profit": round(sum(t["profit"] for t in singles), 2)}
     today = date.today()
-    return {"monday": monday, "sunday": sunday, "complete": sunday < today, "daily": rep,
+    return {"monday": monday, "sunday": sunday, "complete": sunday < today, "daily": rep, "checks": checks,
             "tiers": {k: {**v, "profit": round(v["profit"], 2)} for k, v in tiers.items()}, "ai_total": ai_total}
