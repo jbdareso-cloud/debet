@@ -88,10 +88,10 @@ def _run(job_id, entries, notes, default_date):
                     print(f"[DeBet job {job_id}] saving {entry['line']!r} failed: {exc}", flush=True)
                 db.update_job(job_id, done=done, tip_ids=tip_ids, cost_usd=round(total_cost, 4),
                               message=f"Checked {done} of {len(entries)}...")
-        ok, caution = verdicts.count("OK"), verdicts.count("CAUTION")
+        ok, caution, no_data = verdicts.count("OK"), verdicts.count("CAUTION"), verdicts.count("NO DATA")
         failed = len(entries) - len(verdicts)
-        message = f"Checked {len(verdicts)} tip(s): {ok} with no red flags, {caution} with caution" + (
-            f", {failed} failed" if failed else "") + "."
+        message = (f"Checked {len(verdicts)} tip(s): {ok} green light, {caution} caution, {no_data} no data"
+                   + (f", {failed} failed" if failed else "") + ".")
         db.update_job(job_id, status="done", message=message, cost_usd=round(total_cost, 4))
         publish_client_days(tip_ids)
     except Exception as exc:
