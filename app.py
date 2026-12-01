@@ -992,8 +992,8 @@ def manual_results():
 # ---------------------------------------------------------------------------
 # Client tiers: shared cards, your Clients tab, and the clients' own dashboard
 # ---------------------------------------------------------------------------
-TIERS = (("platinum", "💎 PLATINUM", "DeBet's best pick"), ("gold", "🥇 GOLD", "Second-best pick"),
-         ("silver", "🥈 SILVER", "Alternative pick"))
+TIERS = (("platinum", "💎 PLATINUM", "Safest tip, no red flags"), ("gold", "🥇 GOLD", "2nd safest, no red flags"),
+         ("silver", "🥈 SILVER", "3rd safest, no red flags"))
 OUTCOME_BADGE = {"WON": "✅ Won", "LOST": "❌ Lost", "VOID": "⚪ Void", None: "⏳ Pending"}
 
 
@@ -1029,10 +1029,9 @@ def clients_tab():
                 "Nothing new is published until you decide to restart.")
         client_list()
         return
-    st.caption("Every day, as soon as the tips are analysed (checked hourly 10:00-18:00), DeBet's pick (Platinum), "
-               "the runner-up (Gold), the "
-               "alternative (Silver) and the accumulator go live to clients automatically. You can add extra "
-               "picks below (about $0.015 each) - the tiers are then rebuilt from all of the day's tips.")
+    st.caption("Every day, as soon as the tips are checked (hourly 10:00-18:00), the tips with NO red flags go "
+               "live to clients automatically, safest first (lowest odds): Platinum, Gold, Silver. Flagged tips "
+               "are never sent. You can add extra picks below (about $0.015 each to check).")
     job = db.latest_job()
     if job and job["status"] == "running":
         job_progress(job["id"])
