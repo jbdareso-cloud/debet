@@ -102,7 +102,47 @@ MOBILE_META_JS = """<script>
 RESULT_BADGE = {"WON": "✅ Won", "LOST": "❌ Lost", "VOID": "⚪ Void", "PENDING": "⏳ Pending"}
 VERDICT_ICON = {"PLAY AS IS": "🟢 Play", "PLAY REDUCED STAKE": "🟠 Reduced stake", "AVOID": "🔴 Avoid"}
 DECISION_BADGE = {"BEST": "⭐ Best pick", "VALUE": "🟢 Value", "NO VALUE": "⚪ No value",
-                  "SPLIT": "🟠 Models disagree", "SHORT PRICE": "⏭️ Price too short", "NO ODDS": "❔ No odds"}
+                  "SPLIT": "🟠 Models disagree", "SHORT PRICE": "⏭️ Price too short", "NO ODDS": "❔ No odds",
+                  "OK": "✅ No red flags", "CAUTION": "⚠️ Caution"}
+CHECKED = ("OK", "CAUTION")  # red-flag check verdicts (the AIs no longer predict winners)
+
+
+def check_card(t):
+    """One checked tip: verdict, any red flags with their source, and the short match summary."""
+    with st.container(border=True):
+        res = {"WON": " · ✅ Won", "LOST": " · ❌ Lost"}.get(t["result"], "")
+        score = f" {t['final_score']}" if t.get("final_score") else ""
+        st.markdown(f"**{t['match_name']}** · {t['user_proposed_tip']} @ {fmt_odds(t.get('odds'))}  \n"
+                    f"{DECISION_BADGE.get(t.get('decision'), '⚠️ Check failed')}{res}{score}")
+        if t.get("risk_factor"):
+            for flag in str(t["risk_factor"]).split("; "):
+                st.markdown(f"⚠️ {flag}")
+        try:
+            summary = json.loads(t.get("edge_summary") or "[]")
+        except ValueError:
+            summary = []
+        if summary:
+            st.markdown("  \n".join(f":gray[• {s}]" for s in summary))
+        if not t.get("ai_verdict"):
+            st.caption((t.get("full_debate_log") or "Check failed.")[:300])
+        with st.expander("Research & both AIs' notes"):
+            st.container(height=260).text(t.get("full_debate_log") or "")
+
+
+def check_summary(job, tips):
+    """The day's checks: how many tips are clear, which need caution, then each tip."""
+    if job["status"] in ("failed", "interrupted"):
+        st.error(job["message"] or "The last check was interrupted - tips already finished are below.")
+    ok = [t for t in tips if t.get("decision") == "OK"]
+    caution = [t for t in tips if t.get("decision") == "CAUTION"]
+    st.success(f"✅ **{len(ok)} tip(s) with no red flags** · ⚠️ **{len(caution)} with caution**  \n"
+               "Stake normally on ✅ tips; reduce or skip ⚠️ tips. Whether this helps is measured in the weekly "
+               "summary.")
+    started = datetime.fromisoformat(job["created_at"]).astimezone(EAT).strftime("%d %b %H:%M")
+    st.markdown(f"#### Checked · {started} · AI cost ${job['cost_usd']:.3f}")
+    for t in caution + ok + [t for t in tips if t.get("decision") not in CHECKED]:
+        check_card(t)
+    return {t["id"] for t in tips}
 EAT = timezone(timedelta(hours=3))
 
 
@@ -410,23 +450,40 @@ def weekly_report():
                         f"{best['profit']:+.2f}u]")
         else:
             st.caption(f"Best market needs {reports.MIN_FOR_BEST_WEEK}+ settled tips in one market.")
+    ok, caution = w["checks"]["OK"], w["checks"]["CAUTION"]
+    settled = ai["won"] + ai["lost"]
     with c[1], st.container(border=True):
-        st.markdown(":gray[**DEBET (AI)**]")
-        settled = ai["won"] + ai["lost"]
-        st.markdown(f"**{ai['won']} won – {ai['lost']} lost**"
-                    + (f" ({ai['won'] / settled:.0%})" if settled else "") + f"  \nProfit **{ai['profit']:+.2f}u**")
-        for k, title, _ in TIERS + (("acca", "🎟️ ACCA", ""),):
-            r = w["tiers"][k]
-            if r["picks"]:
-                st.markdown(f"{title.split()[0]} {k.title() if k != 'acca' else 'Accumulator'}: "
-                            f"{r['won']}–{r['lost']} · {r['profit']:+.2f}u")
-    if t["settled"] and settled:
+        if ok["tips"] or caution["tips"]:  # red-flag check weeks
+            st.markdown(":gray[**RED-FLAG CHECK (AI)**]")
+            for label, s in (("✅ No red flags", ok), ("⚠️ Caution", caution)):
+                rate = f" ({s['win_rate']:.0%})" if s["win_rate"] is not None else ""
+                st.markdown(f"{label}: **{s['won']}–{s['lost']}**{rate} · {s['profit']:+.2f}u"
+                            + (f" :gray[· {s['pending']} pending]" if s["pending"] else ""))
+            if ok["settled"] and caution["settled"]:
+                helps = (ok["win_rate"] or 0) > (caution["win_rate"] or 0)
+                st.caption("✔️ Flagged tips did worse - the check helped this week." if helps else
+                           "✖️ Flagged tips did no worse - the check didn't help this week.")
+        else:
+            st.markdown(":gray[**DEBET (AI)**]")
+            st.markdown(f"**{ai['won']} won – {ai['lost']} lost**"
+                        + (f" ({ai['won'] / settled:.0%})" if settled else "") + f"  \nProfit **{ai['profit']:+.2f}u**")
+            for k, title, _ in TIERS + (("acca", "🎟️ ACCA", ""),):
+                r = w["tiers"][k]
+                if r["picks"]:
+                    st.markdown(f"{title.split()[0]} {k.title() if k != 'acca' else 'Accumulator'}: "
+                                f"{r['won']}–{r['lost']} · {r['profit']:+.2f}u")
+    coach = db.get_setting(f"COACH_{monday.isoformat()}")
+    if coach:
+        with st.container(border=True):
+            st.markdown(":gray[**🧑‍🏫 WEEKLY COACH (Claude)**]")
+            st.markdown(coach)
+    if t["settled"] and settled and not (ok["tips"] or caution["tips"]):
         diff = ai["profit"] - t["profit"]
         who = "DeBet's picks" if diff > 0 else "The daily tips"
         if abs(diff) >= 0.01:
             st.info(f"This week **{who}** did better, by **{abs(diff):.2f} units**.")
-    st.caption("Units = 1 unit per tip at its odds. DeBet total = Platinum + Gold + Silver (accumulator shown "
-               "separately).")
+    st.caption("Units = 1 unit per tip at its odds. If ⚠️ tips keep doing no worse than ✅ tips after 2-3 weeks, "
+               "the red-flag check isn't worth its cost - switch it off.")
 
 
 def monthly_report():
@@ -569,6 +626,8 @@ def job_summary(job):
     tips += [t for t in db.list_tips(limit=60) if t["id"] not in ids and str(t.get("match_date"))[:10] in days
              and str(t["created_at"]) >= since and t.get("ai_verdict")]
     tips.sort(key=lambda t: t.get("slot_number") or 99)
+    if any(t.get("decision") in CHECKED for t in tips) or (job["message"] or "").startswith(("Checked", "Check")):
+        return check_summary(job, tips)
     if job["status"] in ("failed", "interrupted"):
         st.error(message if job["status"] == "failed" else
                  "The last analysis was interrupted (the app restarted). Tips already finished are saved below; "
@@ -838,9 +897,22 @@ def day_by_day(days=14):
             head = f"**{fmt_date(day)}**"
             if d_won + d_lost:
                 head += f" · Daily tips **{d_won}/{d_won + d_lost}** ({d_profit:+.2f}u)"
-            if a_won + a_lost:
+            checked = [t for t in daily if t.get("decision") in CHECKED]
+            if checked:  # red-flag check day: how did ✅ and ⚠️ tips do?
+                for verdict, label in (("OK", "✅"), ("CAUTION", "⚠️")):
+                    w, l, p = _units([(t["result"], t.get("odds")) for t in checked if t["decision"] == verdict])
+                    if w + l:
+                        head += f" · {label} **{w}/{w + l}** ({p:+.2f}u)"
+            elif a_won + a_lost:
                 head += f" · DeBet **{a_won}/{a_won + a_lost}** ({a_profit:+.2f}u)"
             st.markdown(head)
+            if checked:
+                for t in daily:
+                    score = f" · {t['final_score']}" if t.get("final_score") else ""
+                    flag = f"  \n:orange[⚠️ {t['risk_factor']}]" if t.get("decision") == "CAUTION" and t.get("risk_factor") else ""
+                    st.markdown(f"{RES_ICON.get(t['result'], '⏳')} {DECISION_BADGE.get(t.get('decision'), '·').split()[0]} "
+                                f"{t['match_name']}  \n:gray[{t['user_proposed_tip']} @ {fmt_odds(t.get('odds'))}{score}]{flag}")
+                continue
             c = st.columns(2)
             with c[0]:
                 st.markdown(":gray[**DAILY TIPS**]")
@@ -865,7 +937,8 @@ def day_by_day(days=14):
                 if acca:
                     st.markdown(f"{RES_ICON[ct.acca_outcome(acca)]} 🎟️ Accumulator · {len(acca['legs'])} legs  \n"
                                 f":gray[take {acca['min_odds']:.2f}+]")
-    st.caption("Units = 1 unit on each tip at its odds (DeBet's alternative picks at their minimum odds).")
+    st.caption("Units = 1 unit on each tip at its odds. ✅ = no red flags, ⚠️ = caution (red-flag check days); "
+               "older days compare DeBet's former picks.")
 
 
 def results_tab():
@@ -950,7 +1023,12 @@ def tier_cards(day_data, show_results=False):
 
 
 def clients_tab():
-    """You: enter your own picks for clients, check the tiers, publish them, see who signed up."""
+    """You: see who signed up. (Client tips are paused while the red-flag check is tested.)"""
+    if ajobs.CLIENT_TIPS_PAUSED:
+        st.info("⏸️ **Client tips are paused.** Clients see a short notice; their My Bets and past results stay. "
+                "Nothing new is published until you decide to restart.")
+        client_list()
+        return
     st.caption("Every day, as soon as the tips are analysed (checked hourly 10:00-18:00), DeBet's pick (Platinum), "
                "the runner-up (Gold), the "
                "alternative (Silver) and the accumulator go live to clients automatically. You can add extra "
@@ -1002,6 +1080,10 @@ def clients_tab():
             db.save_client_day(day, built, publish=True)
             st.rerun()
 
+    client_list()
+
+
+def client_list():
     clients = db.list_users("subscriber")
     with st.expander(f"👥 Clients ({len(clients)})"):
         for u in clients:
@@ -1285,7 +1367,10 @@ def client_tips(user):
     show(f'<div class="vip-hero"><div class="vip-kicker">★ VIP members</div><div class="vip-title">Today\'s selections'
          f'</div><div class="vip-date">{now:%A %d %B %Y}{_e(for_day)}</div></div>', unsafe_allow_html=True)
 
-    if current:
+    if ajobs.CLIENT_TIPS_PAUSED:
+        show('<div class="vip-empty"><b>VIP tips are paused for now.</b><br>We\'re improving our analysis and will '
+             'only post again when it\'s proven. Your bets and past results stay below.</div>', unsafe_allow_html=True)
+    elif current:
         show('<div class="vip-sec">Daily picks</div>' + vip_today_table(current), unsafe_allow_html=True)
         if current.get("acca"):
             show('<div class="vip-sec">🎟️ VIP accumulator</div>' + vip_acca_table(current["acca"]),
