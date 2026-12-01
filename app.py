@@ -103,8 +103,8 @@ RESULT_BADGE = {"WON": "✅ Won", "LOST": "❌ Lost", "VOID": "⚪ Void", "PENDI
 VERDICT_ICON = {"PLAY AS IS": "🟢 Play", "PLAY REDUCED STAKE": "🟠 Reduced stake", "AVOID": "🔴 Avoid"}
 DECISION_BADGE = {"BEST": "⭐ Best pick", "VALUE": "🟢 Value", "NO VALUE": "⚪ No value",
                   "SPLIT": "🟠 Models disagree", "SHORT PRICE": "⏭️ Price too short", "NO ODDS": "❔ No odds",
-                  "OK": "✅ No red flags", "CAUTION": "⚠️ Caution"}
-CHECKED = ("OK", "CAUTION")  # red-flag check verdicts (the AIs no longer predict winners)
+                  "OK": "✅ Green light", "CAUTION": "⚠️ Caution", "NO DATA": "❔ No data - not judged"}
+CHECKED = ("OK", "CAUTION", "NO DATA")  # football-check verdicts (the AIs no longer predict winners)
 
 
 def check_card(t):
@@ -112,8 +112,12 @@ def check_card(t):
     with st.container(border=True):
         res = {"WON": " · ✅ Won", "LOST": " · ❌ Lost"}.get(t["result"], "")
         score = f" {t['final_score']}" if t.get("final_score") else ""
+        support = (f" · support **{int(t['confidence_score'])}/5**"
+                   if t.get("confidence_score") and t.get("decision") in ("OK", "CAUTION") else "")
         st.markdown(f"**{t['match_name']}** · {t['user_proposed_tip']} @ {fmt_odds(t.get('odds'))}  \n"
-                    f"{DECISION_BADGE.get(t.get('decision'), '⚠️ Check failed')}{res}{score}")
+                    f"{DECISION_BADGE.get(t.get('decision'), '⚠️ Check failed')}{support}{res}{score}")
+        if t.get("decision") == "NO DATA":
+            st.caption("Not enough research was found for this match, so the AIs didn't judge it (no guessing).")
         if t.get("risk_factor"):
             for flag in str(t["risk_factor"]).split("; "):
                 st.markdown(f"⚠️ {flag}")
@@ -133,14 +137,15 @@ def check_summary(job, tips):
     """The day's checks: how many tips are clear, which need caution, then each tip."""
     if job["status"] in ("failed", "interrupted"):
         st.error(job["message"] or "The last check was interrupted - tips already finished are below.")
-    ok = [t for t in tips if t.get("decision") == "OK"]
+    ok = sorted((t for t in tips if t.get("decision") == "OK"), key=lambda t: -(t.get("confidence_score") or 0))
     caution = [t for t in tips if t.get("decision") == "CAUTION"]
-    st.success(f"✅ **{len(ok)} tip(s) with no red flags** · ⚠️ **{len(caution)} with caution**  \n"
-               "Stake normally on ✅ tips; reduce or skip ⚠️ tips. Whether this helps is measured in the weekly "
-               "summary.")
+    no_data = [t for t in tips if t.get("decision") == "NO DATA"]
+    st.success(f"✅ **{len(ok)} green light** · ⚠️ **{len(caution)} caution** · ❔ **{len(no_data)} no data**  \n"
+               "Green light = researched, no red flags, facts support the tip (strongest first). "
+               "Whether this helps is measured in the weekly summary.")
     started = datetime.fromisoformat(job["created_at"]).astimezone(EAT).strftime("%d %b %H:%M")
     st.markdown(f"#### Checked · {started} · AI cost ${job['cost_usd']:.3f}")
-    for t in caution + ok + [t for t in tips if t.get("decision") not in CHECKED]:
+    for t in ok + caution + no_data + [t for t in tips if t.get("decision") not in CHECKED]:
         check_card(t)
     return {t["id"] for t in tips}
 EAT = timezone(timedelta(hours=3))
@@ -450,12 +455,14 @@ def weekly_report():
                         f"{best['profit']:+.2f}u]")
         else:
             st.caption(f"Best market needs {reports.MIN_FOR_BEST_WEEK}+ settled tips in one market.")
-    ok, caution = w["checks"]["OK"], w["checks"]["CAUTION"]
+    ok, caution, no_data = w["checks"]["OK"], w["checks"]["CAUTION"], w["checks"]["NO DATA"]
     settled = ai["won"] + ai["lost"]
     with c[1], st.container(border=True):
-        if ok["tips"] or caution["tips"]:  # red-flag check weeks
-            st.markdown(":gray[**RED-FLAG CHECK (AI)**]")
-            for label, s in (("✅ No red flags", ok), ("⚠️ Caution", caution)):
+        if ok["tips"] or caution["tips"] or no_data["tips"]:  # football-check weeks
+            st.markdown(":gray[**FOOTBALL CHECK (AI)**]")
+            for label, s in (("✅ Green light", ok), ("⚠️ Caution", caution), ("❔ No data", no_data)):
+                if not s["tips"]:
+                    continue
                 rate = f" ({s['win_rate']:.0%})" if s["win_rate"] is not None else ""
                 st.markdown(f"{label}: **{s['won']}–{s['lost']}**{rate} · {s['profit']:+.2f}u"
                             + (f" :gray[· {s['pending']} pending]" if s["pending"] else ""))
@@ -477,7 +484,7 @@ def weekly_report():
         with st.container(border=True):
             st.markdown(":gray[**🧑‍🏫 WEEKLY COACH (Claude)**]")
             st.markdown(coach)
-    if t["settled"] and settled and not (ok["tips"] or caution["tips"]):
+    if t["settled"] and settled and not (ok["tips"] or caution["tips"] or no_data["tips"]):
         diff = ai["profit"] - t["profit"]
         who = "DeBet's picks" if diff > 0 else "The daily tips"
         if abs(diff) >= 0.01:
@@ -899,7 +906,7 @@ def day_by_day(days=14):
                 head += f" · Daily tips **{d_won}/{d_won + d_lost}** ({d_profit:+.2f}u)"
             checked = [t for t in daily if t.get("decision") in CHECKED]
             if checked:  # red-flag check day: how did ✅ and ⚠️ tips do?
-                for verdict, label in (("OK", "✅"), ("CAUTION", "⚠️")):
+                for verdict, label in (("OK", "✅"), ("CAUTION", "⚠️"), ("NO DATA", "❔")):
                     w, l, p = _units([(t["result"], t.get("odds")) for t in checked if t["decision"] == verdict])
                     if w + l:
                         head += f" · {label} **{w}/{w + l}** ({p:+.2f}u)"
@@ -992,8 +999,8 @@ def manual_results():
 # ---------------------------------------------------------------------------
 # Client tiers: shared cards, your Clients tab, and the clients' own dashboard
 # ---------------------------------------------------------------------------
-TIERS = (("platinum", "💎 PLATINUM", "Safest tip, no red flags"), ("gold", "🥇 GOLD", "2nd safest, no red flags"),
-         ("silver", "🥈 SILVER", "3rd safest, no red flags"))
+TIERS = (("platinum", "💎 PLATINUM", "Strongest support from the facts"),
+         ("gold", "🥇 GOLD", "2nd strongest, green light"), ("silver", "🥈 SILVER", "3rd strongest, green light"))
 OUTCOME_BADGE = {"WON": "✅ Won", "LOST": "❌ Lost", "VOID": "⚪ Void", None: "⏳ Pending"}
 
 
@@ -1029,9 +1036,10 @@ def clients_tab():
                 "Nothing new is published until you decide to restart.")
         client_list()
         return
-    st.caption("Every day, as soon as the tips are checked (hourly 10:00-18:00), the tips with NO red flags go "
-               "live to clients automatically, safest first (lowest odds): Platinum, Gold, Silver. Flagged tips "
-               "are never sent. You can add extra picks below (about $0.015 each to check).")
+    st.caption("Every day, as soon as the tips are checked (hourly 10:00-18:00), the green-light tips (researched, "
+               "no red flags) go live to clients automatically, strongest support from the facts first: Platinum, "
+               "Gold, Silver. Flagged and 'no data' tips are never sent. You can add extra picks below (about "
+               "$0.015 each to check).")
     job = db.latest_job()
     if job and job["status"] == "running":
         job_progress(job["id"])
