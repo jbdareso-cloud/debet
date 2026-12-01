@@ -86,6 +86,12 @@ def main():
     except Exception as exc:  # results must never stop today's analysis
         print(f"Results step failed: {exc}")
 
+    try:  # once a week (first run on/after Monday): Claude's coach report on last week's numbers
+        import coach
+        coach.run_if_due(today)
+    except Exception as exc:
+        print(f"Weekly coach report failed: {exc}")
+
     entries, completed = collect(today)
     for _, done_key in completed:  # all slots posted: later runs today can skip the page
         db.update_setting(done_key, f"{today.isoformat()}:full")
