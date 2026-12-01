@@ -77,8 +77,13 @@ def api_get(endpoint, key, **params):
 AF_PAUSE_KEY = "API_FOOTBALL_PAUSED_AT"
 
 
+API_FOOTBALL_ENABLED = False  # switched off for good (account suspended; paid plan not wanted)
+
+
 def af_available():
-    """False for 24 hours after API-Football refused us (suspension / limit), so no run keeps calling it."""
+    """False when API-Football is switched off, and for 24 hours after it refused us (suspension / limit)."""
+    if not API_FOOTBALL_ENABLED:
+        return False
     try:
         at = db.get_setting(AF_PAUSE_KEY)
         return not at or datetime.now(timezone.utc) - datetime.fromisoformat(at) > timedelta(hours=24)
@@ -192,7 +197,7 @@ def settle_pending(key=None, today=None, log=print, include_today=False, lookbac
     fd_key = os.environ.get("FOOTBALL_DATA_KEY", "").strip()
     if af_key and af_available():
         sources.append(("API-Football", lambda d: fetch_day(d, af_key)))
-    elif af_key:
+    elif af_key and API_FOOTBALL_ENABLED:
         log("API-Football is paused for 24 hours after a refusal (suspended or over its limit).")
     if fd_key:
         sources.append(("football-data.org", lambda d: fd_fetch_day(d, fd_key)))
