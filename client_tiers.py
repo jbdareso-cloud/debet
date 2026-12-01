@@ -62,8 +62,36 @@ def day_tips(day):
             if str(t.get("match_date"))[:10] == day and t.get("p_final") is not None]
 
 
-def build_day(day):
-    """The tiers and accumulator for a day, or None if nothing was analysed for it."""
+def checked_tips(day):
+    """Tips for a match day that went through the red-flag check (decision OK / CAUTION)."""
+    return [t for t in db.list_tips(limit=300)
+            if str(t.get("match_date"))[:10] == day and t.get("decision") in ("OK", "CAUTION")]
+
+
+def build_from_checks(day, checked):
+    """Red-flag-check days: only tips with NO red flags (OK) go to clients, safest first - 'safest' meaning
+    the lowest odds, i.e. what the bookmakers rate most likely. Platinum, Gold, Silver = 1st, 2nd, 3rd.
+    Flagged (CAUTION) tips are never sent; with fewer than 3 clear tips, fewer tiers are filled."""
+    ok = sorted((t for t in checked if t["decision"] == "OK" and t.get("odds")), key=lambda t: t["odds"])
+    if not ok:
+        return None
+    out = {"day": day, "acca": None, "picks": len(checked),
+           "flagged": sum(t["decision"] == "CAUTION" for t in checked), "mode": "checks"}
+    for key, tip in zip(("platinum", "gold", "silver"), ok):
+        out[key] = _selection(tip)
+    for key in ("platinum", "gold", "silver"):
+        out.setdefault(key, None)
+    return out
+
+
+def build_day(day, checks_only=False):
+    """The tiers (and, for older prediction days, the accumulator) for a day, or None if there's nothing.
+    checks_only=True (used for publishing) ignores days analysed the old way."""
+    checked = checked_tips(day)
+    if checked:
+        return build_from_checks(day, checked)
+    if checks_only:
+        return None
     tips = day_tips(day)
     agreed = [t for t in tips if t.get("decision") != "SPLIT"] or tips
     if not agreed:
