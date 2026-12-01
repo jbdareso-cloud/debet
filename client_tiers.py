@@ -63,20 +63,23 @@ def day_tips(day):
 
 
 def checked_tips(day):
-    """Tips for a match day that went through the red-flag check (decision OK / CAUTION)."""
+    """Tips for a match day that went through the football check (decision OK / CAUTION / NO DATA)."""
     return [t for t in db.list_tips(limit=300)
-            if str(t.get("match_date"))[:10] == day and t.get("decision") in ("OK", "CAUTION")]
+            if str(t.get("match_date"))[:10] == day and t.get("decision") in ("OK", "CAUTION", "NO DATA")]
 
 
 def build_from_checks(day, checked):
-    """Red-flag-check days: only tips with NO red flags (OK) go to clients, safest first - 'safest' meaning
-    the lowest odds, i.e. what the bookmakers rate most likely. Platinum, Gold, Silver = 1st, 2nd, 3rd.
-    Flagged (CAUTION) tips are never sent; with fewer than 3 clear tips, fewer tiers are filled."""
-    ok = sorted((t for t in checked if t["decision"] == "OK" and t.get("odds")), key=lambda t: t["odds"])
+    """Check days: only green-light tips (OK - researched, no red flags) go to clients, ranked by how strongly
+    the FACTS support them (support 5 first: table, form, home/away, injuries, news, need). The odds only
+    break a tie between equally supported tips. Platinum, Gold, Silver = 1st, 2nd, 3rd. Flagged (CAUTION) and
+    unresearched (NO DATA) tips are never sent; with fewer than 3 green lights, fewer tiers are filled."""
+    ok = sorted((t for t in checked if t["decision"] == "OK" and t.get("odds")),
+                key=lambda t: (-(t.get("confidence_score") or 0), t["odds"]))
     if not ok:
         return None
     out = {"day": day, "acca": None, "picks": len(checked),
-           "flagged": sum(t["decision"] == "CAUTION" for t in checked), "mode": "checks"}
+           "flagged": sum(t["decision"] == "CAUTION" for t in checked),
+           "no_data": sum(t["decision"] == "NO DATA" for t in checked), "mode": "checks"}
     for key, tip in zip(("platinum", "gold", "silver"), ok):
         out[key] = _selection(tip)
     for key in ("platinum", "gold", "silver"):
