@@ -103,7 +103,7 @@ def weekly(monday):
                 tiers[k]["lost"] += 1
                 tiers[k]["profit"] -= 1
     checks = {}  # red-flag check: how did ✅ (OK) and ⚠️ (CAUTION) daily tips do?
-    for v in ("OK", "CAUTION"):
+    for v in ("OK", "CAUTION", "NO DATA"):
         checks[v] = _summary([t for t in daily if t.get("decision") == v])
     singles = [tiers[k] for k in ("platinum", "gold", "silver")]
     ai_total = {"won": sum(t["won"] for t in singles), "lost": sum(t["lost"] for t in singles),
