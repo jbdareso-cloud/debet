@@ -81,8 +81,8 @@ def main():
     db.init_db(seed_admin=False)
 
     try:  # first settle earlier days' tips from the free results service (no AI)
-        # the 10:00 run may use the AI web check for earlier matches the free sources didn't find (max 2 tries)
-        results_api.settle_pending(today=today, allow_ai=datetime.now(UGANDA).hour == 10)
+        # the first run in each slot may use the backup check for earlier matches (AI: max 2 tries a match)
+        results_api.settle_pending(today=today, allow_ai=results_api.fallback_due())
     except Exception as exc:  # results must never stop today's analysis
         print(f"Results step failed: {exc}")
 
