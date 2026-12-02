@@ -72,7 +72,9 @@ Return exactly:
  "verdict": "OK" or "CAUTION" or "NO DATA",
  "summary": ["<3-4 short lines: table, form, home/away, injuries/news, need>"]}}"""
 
-MAX_TOKENS = 900
+MAX_TOKENS = 2000  # only a ceiling (billed on what is used); 900 cut replies off before the JSON was finished
+JSON_ONLY = ("\n\nDo any checking silently. Reply with the JSON object and nothing else: no working, no notes, "
+             "no headings. The first character of your reply must be { and the last must be }.")
 
 
 def _clean(items, keys, limit=4):
@@ -84,9 +86,15 @@ def _clean(items, keys, limit=4):
 
 
 def _ask(models, label, system, user, usage):
-    text, model = _chat(models, [{"role": "system", "content": system}, {"role": "user", "content": user}],
-                        temperature=0.1, max_tokens=MAX_TOKENS, usage=usage, label=label)
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": user + JSON_ONLY}]
+    text, model = _chat(models, messages, temperature=0.1, max_tokens=MAX_TOKENS, usage=usage, label=label)
     raw = _parse_json_object(text)
+    if raw is None:  # wrote its working instead: ask once for just the answer, so the paid research isn't lost
+        messages += [{"role": "assistant", "content": text},
+                     {"role": "user", "content": "Now give only the final JSON object in the format asked for." + JSON_ONLY}]
+        text, model = _chat(models, messages, temperature=0.1, max_tokens=MAX_TOKENS, usage=usage,
+                            label=f"{label} retry")
+        raw = _parse_json_object(text)
     if raw is None:
         raise RuntimeError(f"{label} did not return JSON: {text[:160]!r}")
     return raw, model
