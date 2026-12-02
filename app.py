@@ -1450,7 +1450,8 @@ def main():
         login_page()
         return
     if user["role"] != "admin":  # clients only ever get the client dashboard
-        client_main(user)
+        with db.snapshot():
+            client_main(user)
         return
 
     head, menu = st.container(key="topbar").columns([5, 1], vertical_alignment="center")
@@ -1481,16 +1482,17 @@ def main():
             logout()
 
     t1, t2, t5, t3, t4 = st.tabs(["📊 Dashboard", "⚔️ Analyse", "👥 Clients", "💰 My Bets", "✅ Results"])
-    with t1:
-        dashboard(user)
-    with t2:
-        analyse_tab()
-    with t5:
-        clients_tab()
-    with t3:
-        bets_tab(user)
-    with t4:
-        results_tab()
+    with db.snapshot():  # one database read for the whole page instead of hundreds
+        with t1:
+            dashboard(user)
+        with t2:
+            analyse_tab()
+        with t5:
+            clients_tab()
+        with t3:
+            bets_tab(user)
+        with t4:
+            results_tab()
 
 
 main()
