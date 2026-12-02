@@ -156,6 +156,22 @@ AI_TRIES_KEY = "AI_RESULT_TRIES"   # settings: {tip_id: attempts}, so no match i
 AI_MAX_TRIES = 2
 
 
+FALLBACK_SLOT_KEY = "RESULT_FALLBACK_SLOT"
+
+
+def fallback_slot(now=None):
+    """'2026-12-02:night' (01:00-08:59) or '2026-12-02:day' (09:00-23:59), Uganda time; None just after
+    midnight, when late kickoffs are still being played. GitHub starts runs hours late or skips them, so
+    the backup check belongs to whichever run comes first in a slot, not to an exact hour."""
+    now = now or datetime.now(UGANDA)
+    return None if now.hour < 1 else f"{now.date().isoformat()}:{'night' if now.hour < 9 else 'day'}"
+
+
+def fallback_due(now=None):
+    slot = fallback_slot(now)
+    return bool(slot) and db.get_setting(FALLBACK_SLOT_KEY) != slot
+
+
 def _ai_fallback(tips, log):
     from result_verifier import check_tip_result
     from debate_engine import summarize_usage
@@ -166,6 +182,7 @@ def _ai_fallback(tips, log):
         if n >= AI_MAX_TRIES:
             continue
         tries[str(t["id"])] = n + 1
+        db.update_setting(AI_TRIES_KEY, json.dumps(tries))  # saved before paying, so a crash can't repeat it
         try:
             res = check_tip_result(t, usage)
         except Exception as exc:
@@ -177,7 +194,6 @@ def _ai_fallback(tips, log):
             log(f"  {t['match_name']} {res['final_score']}: {t['user_proposed_tip']} -> {res['outcome']} (AI check)")
         else:
             log(f"  {t['match_name']}: AI check found no final score (try {n + 1} of {AI_MAX_TRIES}).")
-    db.update_setting(AI_TRIES_KEY, json.dumps(tries))
     cost = (summarize_usage(usage) or {}).get("total_usd")
     db.record_ai_cost("Result check (AI)", cost)
     if cost:
@@ -213,6 +229,8 @@ def settle_pending(key=None, today=None, log=print, include_today=False, lookbac
             continue
         if oldest <= day < today or (include_today and day == today):
             by_day.setdefault(day, []).append(t)
+    if allow_ai and any(day < today for day in by_day):
+        db.update_setting(FALLBACK_SLOT_KEY, fallback_slot() or "")  # this slot's backup check is now used
     settled, for_ai = 0, []
     for day, tips in sorted(by_day.items()):
         remaining = tips
@@ -278,8 +296,8 @@ if __name__ == "__main__":  # python results_api.py --check [YYYY-MM-DD]
     if "--settle" in sys.argv:  # the hourly evening job: today's finished matches and yesterday's leftovers
         if not db.using_postgres():
             raise SystemExit("DATABASE_URL is not set to the Supabase database.")
-        # the AI fallback only at the 02:xx run (after the night's matches) - the 10:00 daily run is the other
-        settle_pending(include_today=True, lookback=1, allow_ai=datetime.now(UGANDA).hour == 2)
+        due = fallback_due()  # the backup check looks further back, so an older leftover isn't missed
+        settle_pending(include_today=True, lookback=LOOKBACK_DAYS if due else 1, allow_ai=due)
     elif "--check" in sys.argv:
         extra = [a for a in sys.argv[1:] if re.fullmatch(r"\d{4}-\d{2}-\d{2}", a)]
         check(date.fromisoformat(extra[0]) if extra else None)
