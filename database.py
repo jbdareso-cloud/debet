@@ -6,6 +6,7 @@ it uses that online database instead. The SQL below is written once; _pg_sql() t
 SQLite-only bits for Postgres.
 """
 
+import functools
 import hashlib
 import hmac
 import json
@@ -106,6 +107,45 @@ def get_connection():
         raise
     finally:
         conn.close()
+
+
+# --- One read per page load ------------------------------------------------------------------------
+_SNAP = threading.local()
+
+
+@contextmanager
+def snapshot():
+    """While open (one page load, this thread only), tips, client days and settings are read from the
+    database once and reused. Any write through this module drops the snapshot, so reads after a save
+    are always fresh."""
+    if getattr(_SNAP, "data", None) is not None:
+        yield
+        return
+    with get_connection() as conn:
+        tips = [dict(r) for r in conn.execute("SELECT * FROM tips ORDER BY created_at DESC, id DESC")]
+        days = [dict(r) for r in conn.execute("SELECT * FROM client_days ORDER BY day DESC")]
+        settings = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM settings")}
+    _SNAP.data = {"tips": tips, "by_id": {t["id"]: t for t in tips}, "days": days, "settings": settings}
+    try:
+        yield
+    finally:
+        _SNAP.data = None
+
+
+def _snap():
+    return getattr(_SNAP, "data", None)
+
+
+def _writes(fn):
+    """Drop the snapshot around a function that changes tips, client days or settings."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        _SNAP.data = None
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _SNAP.data = None
+    return wrapper
 
 
 def table_columns(conn, table):
@@ -721,6 +761,8 @@ def list_users(role=None):
 # Settings
 # ---------------------------------------------------------------------------
 def get_setting(key, default=None):
+    if _snap():
+        return _snap()["settings"].get(key, default)
     with get_connection() as conn:
         row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
     return row["value"] if row else default
@@ -731,6 +773,7 @@ def get_all_settings():
         return {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM settings")}
 
 
+@_writes
 def update_setting(key, value):
     with get_connection() as conn:
         conn.execute(
@@ -743,6 +786,7 @@ def update_setting(key, value):
 # ---------------------------------------------------------------------------
 # Tips
 # ---------------------------------------------------------------------------
+@_writes
 def save_tip(match_name, user_proposed_tip, match_date=None, competition=None, odds=None,
              ai_verdict=None, confidence_score=None, edge_summary=None, risk_factor=None,
              alternative_market=None, full_debate_log=None, tier="Unassigned", is_published=False,
@@ -801,6 +845,7 @@ _VALUE_COLUMNS = {"p_grok", "p_claude", "p_final", "value", "model_gap", "probs_
 _UPDATABLE_TIP_COLUMNS = _VALUE_COLUMNS | {"ai_verdict", "full_debate_log", "risk_factor", "edge_summary"}
 
 
+@_writes
 def update_tip_fields(tip_id, **fields):
     """Update value-engine fields of an existing tip (e.g. after the day's challenge round)."""
     bad = set(fields) - _UPDATABLE_TIP_COLUMNS
@@ -813,6 +858,7 @@ def update_tip_fields(tip_id, **fields):
     return get_tip(tip_id)
 
 
+@_writes
 def set_closing_odds(tip_id, odds):
     """Record the tip's market price at kickoff (None clears it)."""
     if odds is not None:
@@ -955,6 +1001,7 @@ def get_clv_stats(user_id, days=PERFORMANCE_WINDOW_DAYS):
 
 # --- Backup ------------------------------------------------------------------------------------------
 # --- Client tiers (Platinum / Gold / Silver + accumulator) -----------------------------------------
+@_writes
 def save_client_day(day, data, publish):
     """Store a day's tiers; publish=True makes them visible to clients (False keeps/sets a draft)."""
     with get_connection() as conn:
@@ -964,12 +1011,18 @@ def save_client_day(day, data, publish):
 
 
 def get_client_day(day):
+    if _snap():
+        r = next((d for d in _snap()["days"] if d["day"] == day), None)
+        return {**json.loads(r["data"]), "published_at": r["published_at"]} if r else None
     with get_connection() as conn:
         row = conn.execute("SELECT * FROM client_days WHERE day = ?", (day,)).fetchone()
     return {**json.loads(row["data"]), "published_at": row["published_at"]} if row else None
 
 
 def list_published_days(limit=30):
+    if _snap():
+        rows = [r for r in _snap()["days"] if r["published_at"]][:limit]
+        return [{**json.loads(r["data"]), "published_at": r["published_at"]} for r in rows]
     with get_connection() as conn:
         rows = conn.execute("SELECT * FROM client_days WHERE published_at IS NOT NULL ORDER BY day DESC LIMIT ?",
                             (limit,)).fetchall()
@@ -1024,12 +1077,19 @@ def get_model_accuracy(days=None):
 
 
 def get_tip(tip_id):
+    if _snap():
+        t = _snap()["by_id"].get(tip_id)
+        return dict(t) if t else None
     with get_connection() as conn:
         return _row(conn.execute("SELECT * FROM tips WHERE id = ?", (tip_id,)).fetchone())
 
 
 def list_tips(result=None, published=None, limit=None):
     """All tips (admin view), newest first, with optional filters."""
+    if _snap():
+        rows = [dict(t) for t in _snap()["tips"] if (not result or t["result"] == result)
+                and (published is None or bool(t["is_published"]) == bool(published))]
+        return rows[:int(limit)] if limit else rows
     clauses, params = [], []
     if result:
         clauses.append("result = ?")
@@ -1051,6 +1111,7 @@ def list_tips(result=None, published=None, limit=None):
 APP_TZ = timezone(timedelta(hours=3), "EAT")  # Uganda: the calendar day the admin and subscribers live in
 
 
+@_writes
 def update_tip_result(tip_id, result, final_score="", alt_result=None):
     """Settle the original market (`result`) and, if given, the AI alternative (`alt_result`)."""
     if result not in RESULTS:
@@ -1080,6 +1141,7 @@ def list_tips_to_verify():
             "ORDER BY created_at, id", (since,))]
 
 
+@_writes
 def delete_tip(tip_id):
     """Delete a draft. Tips that are (or were) published stay - they belong to the track record."""
     with get_connection() as conn:
@@ -1087,6 +1149,7 @@ def delete_tip(tip_id):
                             (tip_id,)).rowcount == 1
 
 
+@_writes
 def delete_failed_duplicates(match_name, market):
     """Drop earlier unpublished copies of this tip whose analysis failed (no verdict), so re-running
     a tip after an API error doesn't count it twice in raw performance."""
