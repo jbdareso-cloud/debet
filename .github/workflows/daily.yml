@@ -1,14 +1,15 @@
 # Daily automatic analysis of the 4 daily tips (see daily_run.py).
-# Every 20 minutes from 10:07 to 18:47 Uganda time (07:07-15:47 UTC): the day's tips are posted some time in
-# that window (or not at all). GitHub starts many scheduled runs late or skips them, above all on the hour, so
-# there are several tries an hour, off the hour. Each run analyses only tips it hasn't seen yet and stops looking
-# once all 4 are in. Runs that find nothing new use no AI for analysis. Each run counts as 1 GitHub minute or so
-# (about 810 a month; the free allowance for a private repo is 2,000, shared with results.yml).
+# Every 20 minutes from 10:07 to 21:47 Uganda time (07:07-18:47 UTC): the day's tips are posted some time in
+# the day (or not at all), sometimes late. GitHub starts many scheduled runs late or skips them, above all on
+# the hour, so there are several tries an hour, off the hour. Each run analyses only tips it hasn't seen yet,
+# retries a failed check once, and stops looking once all 4 are done. Runs that find nothing new use no AI.
+# Each run counts as about 1 GitHub minute (about 1,080 a month; with results.yml about 1,470 of the 2,000
+# free minutes a private repo gets).
 name: Daily tips analysis
 
 on:
   schedule:
-    - cron: "7,27,47 7-15 * * *"
+    - cron: "7,27,47 7-18 * * *"
   workflow_dispatch:      # "Run workflow" button on GitHub, for a manual run
     inputs:
       check_results:
