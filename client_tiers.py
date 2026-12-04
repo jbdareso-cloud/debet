@@ -73,12 +73,14 @@ def build_from_checks(day, checked):
     the FACTS support them (support 5 first: table, form, home/away, injuries, news, need). The odds only
     break a tie between equally supported tips. Platinum, Gold, Silver = 1st, 2nd, 3rd. Flagged (CAUTION) and
     unresearched (NO DATA) tips are never sent; with fewer than 3 green lights, fewer tiers are filled."""
-    ok = sorted((t for t in checked if t["decision"] == "OK" and t.get("odds")),
+    def clear(t):  # green light AND no red flag at all (older checks could pass a flag judged minor)
+        return t["decision"] == "OK" and not (t.get("risk_factor") or "").strip()
+    ok = sorted((t for t in checked if clear(t) and t.get("odds")),
                 key=lambda t: (-(t.get("confidence_score") or 0), t["odds"]))
     if not ok:
         return None
     out = {"day": day, "acca": None, "picks": len(checked),
-           "flagged": sum(t["decision"] == "CAUTION" for t in checked),
+           "flagged": sum(t["decision"] == "CAUTION" or (t["decision"] == "OK" and not clear(t)) for t in checked),
            "no_data": sum(t["decision"] == "NO DATA" for t in checked), "mode": "checks"}
     for key, tip in zip(("platinum", "gold", "silver"), ok):
         out[key] = _selection(tip)
