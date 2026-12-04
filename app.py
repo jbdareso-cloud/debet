@@ -563,7 +563,7 @@ def analyse_tab():
     if any(str(t.get("match_date"))[:10] == today for t in job_tips):
         job_summary(job)
         return
-    st.info("⏳ **Today's tips haven't been analysed yet.** DeBet checks every hour from 10:00 to 18:00 and "
+    st.info("⏳ **Today's tips haven't been analysed yet.** DeBet checks every 20 minutes from 10:00 to 22:00 and "
             "analyses them as soon as they're posted.")
     if st.button("▶️ Analyse today's tips now", width="stretch"):
         with st.spinner("Getting today's tips..."):
@@ -1036,7 +1036,7 @@ def clients_tab():
                 "Nothing new is published until you decide to restart.")
         client_list()
         return
-    st.caption("Every day, as soon as the tips are checked (hourly 10:00-18:00), the green-light tips (researched, "
+    st.caption("Every day, as soon as the tips are checked (every 20 minutes, 10:00-22:00), the green-light tips (researched, "
                "no red flags) go live to clients automatically, strongest support from the facts first: Platinum, "
                "Gold, Silver. Flagged and 'no data' tips are never sent. You can add extra picks below (about "
                "$0.015 each to check).")
