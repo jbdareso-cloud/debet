@@ -29,6 +29,9 @@ def publish_client_days(tip_ids):
             data = ct.build_day(day, checks_only=True)
             if data:
                 db.save_client_day(day, data, publish=True)
+            elif (db.get_client_day(day) or {}).get("published_at"):  # nothing clear any more: take it down
+                db.save_client_day(day, {"day": day, "acca": None, "mode": "checks", "platinum": None,
+                                         "gold": None, "silver": None}, publish=False)
         except Exception as exc:  # publishing must never break the checks themselves
             print(f"[DeBet] publishing tiers for {day} failed: {exc}", flush=True)
 
