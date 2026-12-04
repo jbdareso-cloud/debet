@@ -7,6 +7,7 @@ posted yet is picked up by a later scheduled attempt. Tips already analysed by h
 Needs DATABASE_URL and OPENROUTER_API_KEY in the environment. Run by hand with:  python daily_run.py
 """
 
+import json
 import os
 import re
 import sys
@@ -30,6 +31,16 @@ UGANDA = timezone(timedelta(hours=3))
 SOURCES = [
     ("TaifaTips", lambda today: ts.read_tips(), "AUTO_RUN_DATE", 0, [1, 2, 3, 4]),
 ]
+TRIES_KEY = "AUTO_TRIES"  # {"YYYY-MM-DD": {"match|market": attempts}} - a failed check is retried by a later run
+MAX_TRIES = 2             # ...but never paid for more than twice in a day
+
+
+def _tries(today):
+    return json.loads(db.get_setting(TRIES_KEY) or "{}").get(today.isoformat(), {})
+
+
+def _save_tries(today, tries):
+    db.update_setting(TRIES_KEY, json.dumps({today.isoformat(): tries}))  # only today's are kept
 
 
 def _odds(line):
@@ -65,9 +76,17 @@ def collect(today):
             print(f"{name}: no tips for {today} yet - the next hourly run will look again.")
             continue
         already = db.find_duplicates([_key(r["line"]) for r in todays])
-        new = [{"line": r["line"], "group": db.TIP_GROUPS[group], "slot_number": n}
-               for n, r in zip(slots, todays) if _key(r["line"]) not in already]
-        print(f"{name}: {len(todays)} of {len(slots)} tips posted today, {len(new)} not analysed yet.")
+        tries = _tries(today)
+        new, given_up = [], 0
+        for n, r in zip(slots, todays):
+            if _key(r["line"]) in already:
+                continue
+            if tries.get("|".join(_key(r["line"])), 0) >= MAX_TRIES:
+                given_up += 1  # failed twice today: left for you to retry by hand
+                continue
+            new.append({"line": r["line"], "group": db.TIP_GROUPS[group], "slot_number": n})
+        print(f"{name}: {len(todays)} of {len(slots)} tips posted today, {len(new)} to analyse"
+              + (f", {given_up} given up after {MAX_TRIES} failed tries" if given_up else "") + ".")
         if len(todays) >= len(slots):
             completed.append((name, done_key))
         entries += new
@@ -93,17 +112,34 @@ def main():
         print(f"Weekly coach report failed: {exc}")
 
     entries, completed = collect(today)
-    for _, done_key in completed:  # all slots posted: later runs today can skip the page
-        db.update_setting(done_key, f"{today.isoformat()}:full")
-    if not entries:
+    job = None
+    if entries:
+        tries = _tries(today)
+        for e in entries:  # counted before paying, so a crash can't lead to endless retries
+            k = "|".join(_key(e["line"]))
+            tries[k] = tries.get(k, 0) + 1
+        _save_tries(today, tries)
+        print(f"Analysing {len(entries)} tip(s) for {today}:", *[e["line"] for e in entries], sep="\n  ")
+        job_id = ajobs.run_now(entries, "", today.isoformat())
+        job = db.get_job(job_id)
+        print(f"Done: {job['status']} · {job['message']} · AI cost ${job['cost_usd']:.3f}")
+    else:
         print("Nothing new to analyse.")
-        return
-
-    print(f"Analysing {len(entries)} tip(s) for {today}:", *[e["line"] for e in entries], sep="\n  ")
-    job_id = ajobs.run_now(entries, "", today.isoformat())
-    job = db.get_job(job_id)
-    print(f"Done: {job['status']} · {job['message']} · AI cost ${job['cost_usd']:.3f}")
-    if job["status"] != "done":
+    # All slots posted and nothing left to retry: later runs today can skip the page. A tip that failed
+    # (and hasn't used its 2 tries) keeps the day open, so the next scheduled run tries it again.
+    if entries:
+        ok = db.find_duplicates([_key(e["line"]) for e in entries])
+        tries = _tries(today)
+        retry_left = [e["line"] for e in entries if _key(e["line"]) not in ok
+                      and tries.get("|".join(_key(e["line"])), 0) < MAX_TRIES]
+    else:
+        retry_left = []
+    if retry_left:
+        print("Will try again on the next run:", *retry_left, sep="\n  ")
+    else:
+        for _, done_key in completed:
+            db.update_setting(done_key, f"{today.isoformat()}:full")
+    if job and job["status"] != "done":
         sys.exit(1)  # shows as a failed run on GitHub
 
 
