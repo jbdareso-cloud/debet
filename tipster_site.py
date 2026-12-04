@@ -8,7 +8,7 @@ the same way: [{"date": 'YYYY-MM-DD', "line": 'Home vs Away - Tip @ 1.51', "erro
 import gzip
 import re
 import urllib.request
-from datetime import date
+from datetime import date, timedelta
 from html.parser import HTMLParser
 
 from debate_engine import parse_tip
@@ -52,15 +52,27 @@ class _FirstTable(HTMLParser):
             self._cell.append(data)
 
 
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
 def _day(text):
-    """'Saturday 21.11.26' -> '2026-11-21', else None."""
+    """'Saturday 21.11.26' -> '2026-11-21', else None.
+    The site sometimes types the wrong number under the right weekday (4 Dec 2026 was posted as
+    'Friday 03.12.26', and 3 Dec was a Thursday). When the weekday names the day just before or after the
+    number, the weekday wins; any other mismatch keeps the number."""
     m = re.search(r"(\d{1,2})\.(\d{1,2})\.(\d{2})\b", text or "")
     if not m:
         return None
     try:
-        return date(2000 + int(m.group(3)), int(m.group(2)), int(m.group(1))).isoformat()
+        d = date(2000 + int(m.group(3)), int(m.group(2)), int(m.group(1)))
     except ValueError:
         return None
+    named = next((i for i, w in enumerate(WEEKDAYS) if w in (text or "").lower()), None)
+    if named is not None and named != d.weekday():
+        for shift in (1, -1):
+            if (d + timedelta(days=shift)).weekday() == named:
+                return (d + timedelta(days=shift)).isoformat()
+    return d.isoformat()
 
 
 def parse_page(page_html):
