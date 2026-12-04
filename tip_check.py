@@ -50,8 +50,8 @@ REVIEW_SYSTEM = (
     "- support 1-5: how strongly the FACTS back this tip across the six factors (5 = clear table gap, form, "
     "home/away record and team news all point the same way; 3 = mixed; 1 = facts mostly against). The odds "
     "are NOT evidence - never use them.\n"
-    "- verdict: NO DATA if data is NONE (never guess); CAUTION if a kept red flag is serious for this market "
-    "or support is 1-2; otherwise OK (green light).\n"
+    "- verdict: NO DATA if data is NONE (never guess); CAUTION if you keep ANY red flag or support is 1-2; "
+    "otherwise OK (green light). Keep a flag only if it is a real, sourced fact against this tip.\n"
     "Write 3-4 short plain-English summary lines with the key facts. No predictions or percentages. JSON only."
 )
 REVIEW_USER = """Tip: {match} - {market}
@@ -131,7 +131,7 @@ def check_tip(tip_text, extra_notes="", default_match_date=None):
     # Never a green light without research: no verified stats and no more than scraps of news = NO DATA.
     if data == "NONE" or (not has_stats and data != "GOOD") or support is None or claude_says.startswith("NO"):
         verdict = "NO DATA"
-    elif (claude_says.startswith("CAUTION") and flags) or support <= 2:
+    elif flags or support <= 2:  # your rule: any kept red flag means the tip is not sent
         verdict = "CAUTION"
     else:
         verdict = "OK"
